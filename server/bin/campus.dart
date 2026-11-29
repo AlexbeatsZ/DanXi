@@ -533,7 +533,9 @@ class CampusClient {
   }
   Future<CampusJson> exercise() async {
     final doc=html.parse((await get(CampusProtocol.exercise)).text);
-    final rows=doc.querySelectorAll('#pAll > table > tbody > tr:nth-child(6) > td > table > tbody > tr');
+    final outer=doc.querySelector('#pAll > table > tbody');
+    if(outer==null||outer.children.length<6) throw CampusAuthRequired();
+    final rows=outer.children[5].querySelectorAll('table tr');
     if(rows.isEmpty) throw CampusAuthRequired();
     final counts=<CampusJson>[];
     for(final row in rows) {
@@ -542,7 +544,7 @@ class CampusClient {
         counts.add({'title':cells[i].text.trim().replaceFirst('：',''),'times':int.tryParse(cells[i+1].text.trim())});
       }
     }
-    final scores=doc.querySelectorAll('#pAll > table > tbody > tr:nth-child(26) > td > table > tbody > tr > td');
+    final scores=outer.children.length>=26?outer.children[25].querySelectorAll('table tr > td'):[];
     final records=<CampusJson>[];
     for(var i=0;i+5<scores.length;i+=6) {
       records.add({'title':scores[i+1].text.trim(),'result':scores[i+2].text.trim(),'single_score':scores[i+3].text.trim(),'comment':scores[i+4].text.trim()});
