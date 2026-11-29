@@ -64,10 +64,12 @@ class CampusTransport {
   }
 
   Future<CampusResponse> request(String url, {String method = 'GET',
-      CampusJson? body, bool form = false}) async {
+      CampusJson? body, bool form = false, Map<String,String>? headers, bool anonymousRoom = false}) async {
     var uri = Uri.parse(url);
     for (var hop = 0; hop < 12; hop++) {
-      if (!allowed(uri)) throw CampusError('Rejected external or insecure campus redirect');
+      final publicRoom = anonymousRoom && uri.scheme=='http' && uri.host=='10.64.130.6' && uri.port==80 && uri.userInfo.isEmpty;
+      if (!allowed(uri) && !publicRoom) throw CampusError('Rejected external or insecure campus redirect');
+      if (anonymousRoom && (!publicRoom || method!='GET' || body!=null || headers!=null)) throw CampusError('Invalid anonymous room request');
       final next = File('${cookies.path}.next');
       if (next.existsSync()) next.deleteSync();
       final proxy = socksProxy;
@@ -84,9 +86,11 @@ class CampusTransport {
         'url = ${jsonEncode(uri.toString())}',
         'request = ${jsonEncode(method)}',
         'user-agent = "Mozilla/5.0 DanXi-Headless"',
+        if (proxy != null && proxy.isNotEmpty) 'noproxy = ""',
         if (proxy != null && proxy.isNotEmpty) 'proxy = ${jsonEncode(proxy)}',
-        if (cookies.existsSync()) 'cookie = ${jsonEncode(cookies.path)}',
-        'cookie-jar = ${jsonEncode(next.path)}',
+        if (!anonymousRoom && cookies.existsSync()) 'cookie = ${jsonEncode(cookies.path)}',
+        if (!anonymousRoom) 'cookie-jar = ${jsonEncode(next.path)}',
+        if (headers != null) for (final entry in headers.entries) 'header = '+jsonEncode(entry.key+': '+entry.value),
         if (payload != null) 'header = "Content-Type: ${form ? 'application/x-www-form-urlencoded' : 'application/json'}"',
         if (payload != null) 'data-binary = ${jsonEncode(payload)}',
       ].join('\n');
@@ -105,7 +109,7 @@ class CampusTransport {
         if (next.existsSync()) next.deleteSync();
         throw CampusError('Campus network request failed');
       }
-      if (next.existsSync()) {
+      if (!anonymousRoom && next.existsSync()) {
         if (Process.runSync('chmod', ['600', next.path]).exitCode != 0) {
           next.deleteSync();
           throw CampusError('Cannot secure campus cookies');
@@ -119,7 +123,7 @@ class CampusTransport {
       final redirect = output.substring(end+1);
       if (status >= 300 && status < 400 && redirect.isNotEmpty) {
         final target = uri.resolve(redirect);
-        if (!allowed(target)) throw CampusError('Rejected external or insecure campus redirect');
+        if (anonymousRoom || !allowed(target)) throw CampusError('Rejected external or insecure campus redirect');
         if (status == 303 || ((status == 301 || status == 302) && method == 'POST')) {
           method = 'GET';
           body = null;
@@ -139,7 +143,49 @@ class CampusTransport {
 
 class CampusClient {
   final CampusTransport transport;
-  CampusClient(this.transport);
+  final String? username, password;
+  File get _attemptFile => File(transport.directory.path + '/auth-attempt.json');
+  DateTime? get _lastLoginAttempt {
+    try {
+      return DateTime.tryParse(jsonDecode(_attemptFile.readAsStringSync())['at'] as String);
+    } catch (_) { return null; }
+  }
+  void _recordAttempt() {
+    final next=File(_attemptFile.path+'.new');
+    next.writeAsStringSync(jsonEncode({'at':DateTime.now().toUtc().toIso8601String()}),flush:true);
+    if (Process.runSync('chmod',['600',next.path]).exitCode!=0) throw CampusError('Cannot protect authentication state');
+    next.renameSync(_attemptFile.path);
+  }
+  String? _lastLoginError;
+  CampusClient(this.transport, {this.username, this.password});
+  bool get autoLoginConfigured => username != null && username!.isNotEmpty &&
+      password != null && password!.isNotEmpty;
+  String? get lastLoginError => _lastLoginError;
+  bool get _inCooldown => _lastLoginAttempt != null &&
+      DateTime.now().difference(_lastLoginAttempt!) < const Duration(minutes: 15);
+
+  Future<T> withAuth<T>(Future<T> Function() action) async {
+    try { return await action(); }
+    on CampusAuthRequired {
+      if (!autoLoginConfigured) rethrow;
+      if (_inCooldown) throw CampusError(_lastLoginError ?? 'Campus login cooldown active');
+      _recordAttempt();
+      try {
+        await login(username!, password!);
+        _lastLoginError = null;
+
+      } on CampusError catch(e) {
+        _lastLoginError = e.message;
+        rethrow;
+      } catch (_) {
+        _lastLoginError = 'Campus login failed; inspect authentication state locally';
+        throw CampusError(_lastLoginError!);
+      }
+      final result=await action();
+      if (_attemptFile.existsSync()) _attemptFile.deleteSync();
+      return result;
+    }
+  }
   static const idHost = 'id.fudan.edu.cn';
   static const uisHost = 'uis.fudan.edu.cn';
   File get identity => File('${transport.directory.path}/campus-identity');
@@ -155,8 +201,8 @@ class CampusClient {
     return uri.replace(queryParameters:{...uri.queryParameters,'ticket':value});
   }
 
-  Future<CampusResponse> get(String url) async {
-    var response = await transport.request(url);
+  Future<CampusResponse> get(String url, {String method = 'GET', CampusJson? body, bool form = false, Map<String,String>? headers}) async {
+    var response = await transport.request(url, method:method, body:body, form:form, headers:headers);
     if (response.uri.host == idHost) {
       final target = ticket(response.text, response.uri);
       if (target != null) response = await transport.request(target.toString());
@@ -169,6 +215,7 @@ class CampusClient {
   /// Ports the upstream Neo authentication exchange without any GUI dependency.
   /// An actual CAPTCHA/2FA challenge is not bypassed: report auth required.
   Future<void> login(String username, String password) async {
+    if (!RegExp(r'^\d{5,20}$').hasMatch(username)) throw CampusError('Expected a campus student number');
     final first = await transport.request(CampusProtocol.timetable);
     if (first.uri.host != Uri.parse(CampusProtocol.timetable).host) {
       if (first.uri.host != idHost) throw CampusAuthRequired();
@@ -287,8 +334,8 @@ class CampusClient {
     }]};
   }
   Future<CampusJson> gpa() async {
-    if(!identity.existsSync()) throw CampusError('Local identity required for own GPA filtering');
     final (_,vm)=await studentTable(null);
+    if(!identity.existsSync()) throw CampusError('Local identity required for own GPA filtering');
     final student=vm['id'];
     if(student is! int) throw CampusError('Missing JWGL student ID');
     final doc=html.parse((await get(CampusProtocol.gpaIndex('$student'))).text);
@@ -307,6 +354,85 @@ class CampusClient {
     final cash=doc.querySelector('.payway-box-bottom-item>p')?.text.trim();
     if(cash==null||cash.isEmpty) throw CampusError('Card balance not found');
     return {'balance_display':cash};
+  }
+  Future<CampusJson> cardTransactions(int days, int maxPages) async {
+    if(days<1||days>90||maxPages<1||maxPages>30) throw CampusError('Invalid transaction range');
+    await get(CampusProtocol.cardLogin);
+    const base='https://ecard.fudan.edu.cn/epay/consume';
+    final doc=html.parse((await get('$base/index')).text);
+    final csrf=doc.querySelector('meta[name="_csrf"]')?.attributes['content'];
+    if(csrf==null||csrf.isEmpty) throw CampusAuthRequired();
+    final end=DateTime.now().toUtc().add(const Duration(hours:8));
+    final start=end.subtract(Duration(days:days));
+    String date(DateTime d)=>d.toIso8601String().split('T').first;
+    final request=<String,dynamic>{
+      'aaxmlrequest':'true','pageNo':'1','tabNo':'1','pager.offset':'10',
+      'tradename':'','starttime':date(start),'endtime':date(end),'timetype':'1',
+      '_tradedirect':'on','_csrf':csrf,
+    };
+    final result=<CampusJson>[];
+    int? totalPages;
+    int fetched=0;
+    for(var page=1;page<=maxPages;page++) {
+      request['pageNo']=page.toString();
+      final text=(await get('$base/query',method:'POST',body:request,form:true,headers:{
+        'Accept':'text/xml','Origin':'https://ecard.fudan.edu.cn','Referer':'$base/index',
+      })).text;
+      final cdata=RegExp(r'<!\[CDATA\[([\s\S]*?)\]\]>').firstMatch(text)?.group(1);
+      if(cdata==null) throw CampusError('Campus card transaction response changed');
+      final rows=html.parse(cdata).querySelectorAll('tbody tr');
+      totalPages ??= int.tryParse(RegExp(r'</b>/\s*(\d+)\s*页').firstMatch(text)?.group(1)??'');
+      fetched=page;
+      for(final row in rows) {
+        final cells=row.querySelectorAll('td');
+        if(cells.length<4||cells[0].children.length<2||cells[1].children.isEmpty) continue;
+        result.add({
+          'date':cells[0].children[0].text.trim().replaceAll('.','-'),
+          'time':cells[0].children[1].text.trim(),
+          'type':cells[1].children[0].text.trim(),
+          'location':cells[2].text.trim(),
+          'payment':cells[3].text.trim(),
+        });
+      }
+      if(rows.isEmpty||(totalPages!=null&&page>=totalPages)) break;
+    }
+    return {'start_date':date(start),'end_date':date(end),'pages_fetched':fetched,
+      'total_pages':totalPages,'complete':totalPages!=null&&fetched>=totalPages,'transactions':result};
+  }
+  Future<List<dynamic>> libraryOccupancy() async {
+    final data=(await transport.request('https://mlibrary.fudan.edu.cn/api/common/h5/getspaceseat',method:'POST')).json['data'];
+    if(data is! List) throw CampusError('Library occupancy data missing');
+    return [for(final item in data) {'campus':item['campusName'],'in_number':item['inNum']}];
+  }
+  Future<List<dynamic>> rooms(String building,String date) async {
+    if(!RegExp(r'^[A-Za-z0-9_\-\u4e00-\u9fff]{1,30}$').hasMatch(building) ||
+       !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date) || DateTime.tryParse(date)==null) throw CampusError('Invalid building/date');
+    if(transport.socksProxy==null||transport.socksProxy!.isEmpty) throw CampusError('Room query requires campus SOCKS proxy');
+    const host='http://10.64.130.6';
+    final query={'b':building,'day':date};
+    final ids=(await transport.request(Uri.parse('$host/daystatus.asp').replace(queryParameters:query).toString(),anonymousRoom:true)).text;
+    final detail=(await transport.request(Uri.parse('$host/').replace(queryParameters:{...query,'c':'','p':''}).toString(),anonymousRoom:true)).text;
+    return parseRooms(ids,detail);
+  }
+  static List<dynamic> parseRooms(String ids,String detail) {
+    final raw=RegExp(r'"status"\s*:\s*(\[.*?\])',dotAll:true).firstMatch(ids)?.group(1);
+    if(raw==null) throw CampusError('Room status response changed');
+    final list=jsonDecode(raw) as List;
+    final result=<CampusJson>[];
+    for(var i=0;i<list.length;i++) {
+      final room=list[i];
+      final start=detail.indexOf('"c'+room['id'].toString()+'"');
+      final end=i+1<list.length?detail.indexOf('"r'+list[i+1]['id'].toString()+'"',start<0?0:start):detail.indexOf('innerHTML',start<0?0:start);
+      if(start<0||end<=start) continue;
+      final section=detail.substring(start,end);
+      final capacity=RegExp(r'>(\d+)<').firstMatch(section)?.group(1);
+      final busy=RegExp(r'<td style="background-color.*?>(.*?)</td>',dotAll:true).allMatches(section).map((m)=>(m.group(1)??'').trim().isNotEmpty).toList();
+      if(busy.isEmpty) continue;
+      busy.removeLast();
+      result.add({'room':room['room'],'capacity':capacity,'busy_by_slot':busy});
+    }
+    if(list.isNotEmpty&&result.isEmpty) throw CampusError('Room timetable format changed');
+    return result;
   }
   Future<CampusJson> dorm() async {
     final data=(await get(CampusProtocol.dorm)).json['d'];

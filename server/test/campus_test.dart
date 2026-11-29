@@ -10,7 +10,7 @@ void check(bool condition, String message) {
 class MockCampus extends CampusTransport {
   MockCampus(super.directory);
   @override
-  Future<CampusResponse> request(String url,{String method='GET',CampusJson? body,bool form=false}) async {
+  Future<CampusResponse> request(String url,{String method='GET',CampusJson? body,bool form=false,Map<String,String>? headers,bool anonymousRoom=false}) async {
     final uri=Uri.parse(url);
     String result;
     if(url==CampusProtocol.timetable) {
@@ -29,6 +29,13 @@ class MockCampus extends CampusTransport {
       result='ok';
     } else if(url==CampusProtocol.cardDetail) {
       result='<div class="payway-box-bottom-item"><p>25.00</p></div>';
+    } else if(url=='https://ecard.fudan.edu.cn/epay/consume/index') {
+      result='<meta name="_csrf" content="mock-csrf">';
+    } else if(url=='https://ecard.fudan.edu.cn/epay/consume/query') {
+      check(method=='POST'&&body?['_csrf']=='mock-csrf'&&form,'transaction form');
+      result='<![CDATA[<table><tbody><tr><td><span>2026.11.29</span><span>12:00</span></td><td><span>消费</span></td><td>食堂</td><td>-12.00</td></tr></tbody></table>]]></b>/1页';
+    } else if(url=='https://mlibrary.fudan.edu.cn/api/common/h5/getspaceseat') {
+      result='{"data":[{"campusName":"邯郸","inNum":"100"}]}';
     } else if(url==CampusProtocol.dorm) {
       result='{"d":{"fj_surplus":12.5,"fj_used":40,"fj_update_time":"2026-11-29"}}';
     } else {
@@ -53,6 +60,11 @@ Future<void> main() async {
     final gpa=await c.gpa();
     check(gpa['gpa']==3.9&&gpa['rank']==2&&!gpa.containsKey('code'),'own GPA only');
     check((await c.cardBalance())['balance_display']=='25.00','card');
+    final tx=await c.cardTransactions(7,2);
+    check(tx['complete']==true&&tx['transactions'][0]['payment']=='-12.00','transaction parsing');
+    check((await c.libraryOccupancy())[0]['in_number']=='100','library occupancy');
+    final rooms=CampusClient.parseRooms('{"status":[{"id":"1","room":"H101"}]}','"c1"><td>50</td><td style="background-color:red">上课</td><td style="background-color:green"></td><td style="background-color:green"></td>innerHTML');
+    check(rooms.length==1&&rooms[0]['busy_by_slot'].join(',')=='true,false','classroom parsing');
     check((await c.dorm())['available']==12.5,'electricity');
     check(CampusTransport.allowed(Uri.parse('https://id.fudan.edu.cn/auth')),'allowed host');
     check(!CampusTransport.allowed(Uri.parse('https://fudan.edu.cn.evil.example/')),'external host denied');

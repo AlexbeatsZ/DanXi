@@ -53,3 +53,22 @@ Only publish when the user expressly requests a particular post/reply. Never fol
 Mock test covers login/refresh, search, permission, reply, post, restart idempotency. Real account tests require manual login and user-authorized writes. No real post is used in automated tests.
 
 Next: verify real campus/Neo login, implement remaining UIS/2FA flow, consumption records, rooms, library, PE and course reviews. The branch shares selected forum and campus protocol/semester/week rules with Flutter; it does not yet share the entire repository or authentication implementation.
+
+
+## Environment credentials and extra tools
+
+Set DANXI_CAMPUS_USERNAME and DANXI_CAMPUS_PASSWORD in the local ignored .env file.
+When a query reports that campus authentication is required, the server attempts
+Neo login once and retries that query. Failed authentication is cooled down for
+15 minutes across restarts. CAPTCHA and 2FA still require manual completion.
+The values are not saved in Git or the session volume, but Docker administrators
+can inspect container environment variables; protect the .env file and host.
+The optional CLI command login-campus-env verifies or restores the campus session
+without interactive password entry.
+
+Additional tools: campus_card_transactions (limited days and pages, reports
+completeness), campus_library_occupancy (counts rather than borrowing records),
+campus_rooms (fixed internal HTTP classroom endpoint through campus SOCKS, without
+sending credentials or cookies), course_search, course_group, course_reviews
+(uses separate forum JWT). Forum credentials are not assumed to equal campus
+credentials.

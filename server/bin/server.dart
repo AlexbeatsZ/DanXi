@@ -34,6 +34,7 @@ void atomicWrite(File file, Object value) {
 class ForumClient {
   final Directory data;
   final String forumBase, authBase;
+  static const dankeBase = 'https://danke.fduhole.com/api';
   final HttpClient http;
   final String? socksProxy;
   ForumClient(this.data, {this.forumBase = ForumProtocol.forumBase,
@@ -118,15 +119,15 @@ class ForumClient {
     if (current == null) throw ServiceError('Login required: run login-forum locally');
     saveSession(await request('POST', '$authBase/refresh', token:current['refresh']));
   }
-  Future<dynamic> get(String path, {Json? query}) async {
+  Future<dynamic> get(String path, {Json? query, String? base}) async {
     final current = session;
     if (current == null) throw ServiceError('Login required: run login-forum locally');
     try {
-      return await request('GET', '$forumBase$path', query:query, token:current['access']);
+      return await request('GET', '${base??forumBase}$path', query:query, token:current['access']);
     } on UpstreamError catch(e) {
       if (e.status != 401) rethrow;
       await refresh();
-      return request('GET', '$forumBase$path', query:query, token:session!['access']);
+      return request('GET', '${base??forumBase}$path', query:query, token:session!['access']);
     }
   }
   Future<dynamic> publish(String path, Json body, String key) async {
@@ -170,6 +171,12 @@ final tools = <Json>[
   tool('campus_grades','Read own grades for a semester',schema({'semester_id':str})),
   tool('campus_gpa','Read own GPA and rank only',schema({})),
   tool('campus_card_balance','Read own campus card balance',schema({})),
+  tool('campus_card_transactions','Read own campus card transactions; bounded pagination',schema({'days':{'type':'integer','minimum':1,'maximum':90},'max_pages':{'type':'integer','minimum':1,'maximum':30}})),
+  tool('campus_library_occupancy','Read library occupancy by campus, not personal loans',schema({})),
+  tool('campus_rooms','Read classroom occupancy by building and date; slots start at 1',schema({'building':str,'date':str},['building','date'])),
+  tool('course_search','Search course reviews by keyword',schema({'query':str,'page':size,'size':size},['query'])),
+  tool('course_group','Get course group details',schema({'group_id':id},['group_id'])),
+  tool('course_reviews','Get course reviews by course ID',schema({'course_id':str},['course_id'])),
   tool('campus_dorm_electricity','Read own dorm electricity balance',schema({})),
   tool('campus_notices','Read undergraduate academic notices',schema({'page':size})),
   tool('forum_auth_status','Check whether a local forum session exists',schema({})),
@@ -218,18 +225,26 @@ Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable, {Campus
   if (name.startsWith('campus_')) {
     if (campus == null) throw ServiceError('Campus service unavailable');
     switch (name) {
-      case 'campus_auth_status': return {'session_file_present':campus.hasSession};
-      case 'campus_semesters': return campus.semesters();
-      case 'campus_timetable': return campus.timetable(a['semester_id']);
-      case 'campus_exams': return campus.exams();
-      case 'campus_grades': return campus.grades(a['semester_id']);
-      case 'campus_gpa': return campus.gpa();
-      case 'campus_card_balance': return campus.cardBalance();
-      case 'campus_dorm_electricity': return campus.dorm();
-      case 'campus_notices': return campus.notices(a['page']??1);
+      case 'campus_auth_status': return {'session_file_present':campus.hasSession,'auto_login_configured':campus.autoLoginConfigured,'last_login_error':campus.lastLoginError};
+      case 'campus_semesters': return campus.withAuth(() => campus.semesters());
+      case 'campus_timetable': return campus.withAuth(() => campus.timetable(a['semester_id']));
+      case 'campus_exams': return campus.withAuth(() => campus.exams());
+      case 'campus_grades': return campus.withAuth(() => campus.grades(a['semester_id']));
+      case 'campus_gpa': return campus.withAuth(() => campus.gpa());
+      case 'campus_card_balance': return campus.withAuth(() => campus.cardBalance());
+      case 'campus_dorm_electricity': return campus.withAuth(() => campus.dorm());
+      case 'campus_card_transactions': return campus.withAuth(() => campus.cardTransactions(a['days']??7,a['max_pages']??10));
+      case 'campus_library_occupancy': return campus.libraryOccupancy();
+      case 'campus_rooms': return campus.rooms(a['building'],a['date']);
+      case 'campus_notices': return campus.withAuth(() => campus.notices(a['page']??1));
     }
   }
   switch(name) {
+    case 'course_search': return f.get('/v3/course_groups/search',base:ForumClient.dankeBase,query:{'query':a['query'],'page':a['page']??1,'page_size':n});
+    case 'course_group': return f.get('/v3/course_groups/'+a['group_id'].toString(),base:ForumClient.dankeBase);
+    case 'course_reviews':
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(a['course_id'])) throw ServiceError('Invalid course ID');
+      return f.get('/courses/'+a['course_id']+'/reviews',base:ForumClient.dankeBase);
     case 'forum_auth_status': return {'session_present':f.session!=null};
     case 'forum_divisions': return f.get('/divisions');
     case 'forum_tags': return f.get('/tags');
@@ -281,13 +296,22 @@ bool equalSecret(String a,String b) {
 Future<void> main(List<String> args) async {
   final env=Platform.environment;
   final f=ForumClient(Directory(env['DANXI_DATA_DIR']??'/data'), socksProxy:env['DANXI_SOCKS_PROXY']);
-  final campus=CampusClient(CampusTransport(Directory(f.data.path+'/campus'),socksProxy:env['DANXI_CAMPUS_SOCKS_PROXY']??env['DANXI_SOCKS_PROXY']));
+  final campus=CampusClient(CampusTransport(Directory(f.data.path+'/campus'),socksProxy:env['DANXI_CAMPUS_SOCKS_PROXY']??env['DANXI_SOCKS_PROXY']),username:env['DANXI_CAMPUS_USERNAME'],password:env['DANXI_CAMPUS_PASSWORD']);
   if(args.isNotEmpty && args.first=='import-campus') {
     if(args.length!=2) throw CampusError('Usage: import-campus STUDENT_NUMBER < cookies.txt');
     campus.transport.importCookies(await utf8.decoder.bind(stdin).join());
     campus.saveIdentity(args[1]);
     await campus.semesters();
     stdout.writeln('Campus session verified and saved.');
+    f.http.close(force:true);
+    return;
+  }
+  if(args.isNotEmpty && args.first=='login-campus-env') {
+    if(!campus.autoLoginConfigured) throw CampusError('Campus environment credentials missing');
+    try {
+      await campus.withAuth(() => campus.semesters());
+      stdout.writeln('Campus session verified.');
+    } on CampusError catch(e) {stderr.writeln(e.message); exitCode=1;}
     f.http.close(force:true);
     return;
   }
