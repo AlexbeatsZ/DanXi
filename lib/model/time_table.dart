@@ -17,6 +17,7 @@
 
 // ignore_for_file: non_constant_identifier_names
 
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'package:dan_xi/common/constant.dart';
 import 'package:dan_xi/provider/settings_provider.dart';
 import 'package:dan_xi/repository/fdu/time_table_repository.dart';
@@ -316,9 +317,7 @@ class Course {
       ..roomId = activity["room"]
       ..roomName = activity['room']
       // JWGL weeks start on Sunday; our timetable weeks start on Monday.
-      ..availableWeeks = List<int>.from(activity["weekIndexes"])
-          .map((week) => activity['weekday'] == DateTime.sunday ? week - 1 : week)
-          .toList()
+      ..availableWeeks = CampusProtocol.mondayWeeks(activity)
       ..times = courseTimes;
   }
 

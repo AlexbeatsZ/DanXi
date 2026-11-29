@@ -9,6 +9,7 @@ services:
     environment:
       DANXI_READ_TOKEN: ${DANXI_READ_TOKEN:?set read token}
       DANXI_WRITE_TOKEN: ${DANXI_WRITE_TOKEN:-}
+      DANXI_CAMPUS_SOCKS_PROXY: ${DANXI_CAMPUS_SOCKS_PROXY:-}
       DANXI_SOCKS_PROXY: ${DANXI_SOCKS_PROXY:-}
     ports:
       - "127.0.0.1:${DANXI_PORT:-8765}:8765"

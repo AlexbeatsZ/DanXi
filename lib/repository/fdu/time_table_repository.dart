@@ -16,6 +16,7 @@
  */
 
 import 'dart:convert';
+import 'package:dan_xi/core/campus_protocol.dart';
 
 import 'package:beautiful_soup_dart/beautiful_soup.dart';
 import 'package:dan_xi/model/extra.dart';
@@ -33,7 +34,7 @@ class TimeTableRepository extends BaseRepositoryWithDio {
   static const String TIMETABLE_DATA_URL =
       'https://fdjwgl.fudan.edu.cn/student/for-std/course-table/semester/{sem_id}/print-data';
   static const String TIMETABLE_URL =
-      'https://fdjwgl.fudan.edu.cn/student/for-std/course-table';
+      CampusProtocol.timetable;
   static const String LESSON_SEARCH_URL =
       'https://fdjwgl.fudan.edu.cn/student/for-all/lesson-search';
   static const String KEY_TIMETABLE_CACHE = "timetable";
@@ -130,15 +131,7 @@ class TimeTableRepository extends BaseRepositoryWithDio {
 
   /// Parse all semesters and their start dates
   SemesterBundle _parseSemesters(String semesterHtml) {
-    final semestersRegex =
-        RegExp(r'var semesters = JSON\.parse\(([\s\S]*?)\);');
-    final semestersMatch = semestersRegex.firstMatch(semesterHtml);
-    if (semestersMatch == null || semestersMatch.groupCount < 1) {
-      throw "Retrieval failed";
-    }
-    final String semestersJsonText =
-        semestersMatch.group(1)!.replaceAll('\'', '').replaceAll(r'\"', '"');
-    final List<dynamic> semestersJson = jsonDecode(semestersJsonText);
+    final semestersJson = CampusProtocol.semesterRows(semesterHtml);
     List<SemesterInfo> sems = [];
     List<TimeTableStartDateItem> startDates = [];
     for (var element in semestersJson.reversed) {

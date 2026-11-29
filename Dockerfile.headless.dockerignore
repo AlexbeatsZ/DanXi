@@ -2,7 +2,8 @@
 !Dockerfile.headless
 !lib/
 !lib/core/
-!lib/core/forum_protocol.dart
+!lib/core/*.dart
 !server/
+!server/pubspec.yaml
 !server/bin/
-!server/bin/server.dart
+!server/bin/*.dart

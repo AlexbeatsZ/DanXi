@@ -16,6 +16,7 @@
  */
 
 import 'dart:convert';
+import 'package:dan_xi/core/campus_protocol.dart';
 
 import 'package:beautiful_soup_dart/beautiful_soup.dart';
 import 'package:dan_xi/generated/l10n.dart';
@@ -30,23 +31,23 @@ import 'neo_login_tool.dart';
 
 class EduServiceRepository extends BaseRepositoryWithDio {
   static String getSemesterCourseTableUrl(String semesterId) =>
-      'https://fdjwgl.fudan.edu.cn/student/for-std/course-table/semester/$semesterId/print-data';
+      CampusProtocol.timetableData(semesterId);
 
   static String getExamArrangeUrl(String studentId) =>
-      'https://fdjwgl.fudan.edu.cn/student/for-std/exam-arrange/info/$studentId';
+      CampusProtocol.exams(studentId);
 
   static String getGradeSheetUrl(String studentId, String semester) =>
-      'https://fdjwgl.fudan.edu.cn/student/for-std/grade/sheet/info/$studentId?semester=$semester';
+      CampusProtocol.grades(studentId, semester);
 
   static String getMyGpaSearchIndexUrl(String studentId) =>
-      'https://fdjwgl.fudan.edu.cn/student/for-std/grade/my-gpa/search-index/$studentId';
+      CampusProtocol.gpaIndex(studentId);
 
   static String getMyGpaSearchUrl(
     String studentId,
     String grade,
     String dept,
   ) =>
-      'https://fdjwgl.fudan.edu.cn/student/for-std/grade/my-gpa/search?studentAssoc=$studentId&grade=$grade&departmentAssoc=$dept&majorAssoc=';
+      CampusProtocol.gpa(studentId, grade, dept);
 
   @override
   String get linkHost => "fudan.edu.cn";

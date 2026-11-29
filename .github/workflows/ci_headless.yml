@@ -21,6 +21,8 @@ jobs:
         working-directory: server
       - run: dart run test/forum_test.dart
         working-directory: server
+      - run: dart run test/campus_test.dart
+        working-directory: server
       - run: docker build -f Dockerfile.headless -t danxi-headless:ci .
       - run: |
           docker run -d --name danxi-ci -e DANXI_READ_TOKEN=ci-token-not-a-secret-1234567890 -p 127.0.0.1:8765:8765 danxi-headless:ci
@@ -28,3 +30,9 @@ jobs:
           curl -fsS http://127.0.0.1:8765/healthz
           curl -fsS -H 'Authorization: Bearer ci-token-not-a-secret-1234567890' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:8765/mcp | jq -e '.result.tools | length > 0'
           docker rm -f danxi-ci
+      - run: docker save danxi-headless:ci | gzip -1 > danxi-headless-linux-amd64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: danxi-headless-linux-amd64
+          path: danxi-headless-linux-amd64.tar.gz
+          retention-days: 7

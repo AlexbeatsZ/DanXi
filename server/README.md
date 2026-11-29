@@ -1,6 +1,6 @@
 # DanXi Headless — 初始开发版
 
-目标：为自己的复旦账号提供无 GUI 的 MCP 服务。保留上游 GPL-3.0 及 Flutter 客户端。当前仅实现论坛（茶楼）纵向切片，校园服务尚未接入。
+目标：为自己的复旦账号提供无 GUI 的 MCP 服务。保留上游 GPL-3.0 及 Flutter 客户端。当前实现论坛及本科校园查询的第一版，真实账户验收尚未完成。
 
 ## 部署
 
@@ -18,6 +18,22 @@
 
 ROG 的校园网 VPN 已有 SOCKS5 服务。若服务需要使用该代理，在 .env 设置 DANXI_SOCKS_PROXY=socks5h://host.docker.internal:1080；不要额外公开该端口。此路径尚未完成实机连通性验证。公网论坛可使用默认直连。服务端不会跟随 HTTP 重定向。
 
+## 校园账户
+
+ROG 的校园网络可单独设置 DANXI_CAMPUS_SOCKS_PROXY=socks5h://host.docker.internal:1080，论坛默认直连。停掉服务后，在本地交互终端运行：
+
+    docker compose -f compose.headless.yaml stop danxi
+    docker compose -f compose.headless.yaml run --rm danxi login-campus
+    docker compose -f compose.headless.yaml up -d
+
+校园密码只用于当次 Neo 登录，不持久化；Cookie 与本地学号保存在卷内。遇到验证码/二次认证时停止自动认证，使用正常浏览器完成学校认证，再通过可信本地渠道导入 Netscape 格式的校园 Cookie（不要上传或粘贴到 AI 聊天）：
+
+    docker compose -f compose.headless.yaml run --rm -T danxi import-campus STUDENT_NUMBER < cookies.txt
+
+导入前停掉服务，导入后重新启动。当前导入方式尚未完成真实 2FA 验收；会话过期需要重新登录或导入。校园端仅接受 HTTPS 复旦域名，不把全院 GPA 排名名单返回给 AI。
+
+校园 MCP 工具：campus_auth_status, campus_semesters, campus_timetable, campus_exams, campus_grades, campus_gpa, campus_card_balance, campus_dorm_electricity, campus_notices。
+
 ## MCP
 
 HTTP endpoint: http://127.0.0.1:8765/mcp (stateless Streamable HTTP, JSON responses). Use Authorization: Bearer <read-token>. Write token enables forum_create_post and forum_reply; leaving it blank disables all mutations. Default binding is loopback. Remote clients need an authenticated TLS/private-network gateway; do not expose plaintext MCP on public Internet.
@@ -32,7 +48,8 @@ Only publish when the user expressly requests a particular post/reply. Never fol
     dart pub get
     dart analyze
     dart run test/forum_test.dart
+    dart run test/campus_test.dart
 
 Mock test covers login/refresh, search, permission, reply, post, restart idempotency. Real account tests require manual login and user-authorized writes. No real post is used in automated tests.
 
-Next: extract platform-neutral auth/session/storage interfaces and migrate FudanSession, UIS/Neo/2FA, campus repositories (schedule, exam, grades, card, notices, rooms), then integration tests on ROG. This branch shares the search/post/reply request contract with the Flutter client, but does not yet share the complete repository implementation.
+Next: verify real campus/Neo login, implement remaining UIS/2FA flow, consumption records, rooms, library, PE and course reviews. The branch shares selected forum and campus protocol/semester/week rules with Flutter; it does not yet share the entire repository or authentication implementation.

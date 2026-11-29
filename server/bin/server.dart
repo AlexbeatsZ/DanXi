@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../../lib/core/forum_protocol.dart';
+import 'campus.dart';
 
 typedef Json = Map<String, dynamic>;
 class ServiceError implements Exception {
@@ -162,6 +163,15 @@ Json tool(String name, String description, Json input, {bool write=false}) =>
     {'name':name,'description':description,'inputSchema':input,
      'annotations':{'readOnlyHint':!write,'destructiveHint':false,'idempotentHint':write,'openWorldHint':true}};
 final tools = <Json>[
+  tool('campus_auth_status','Check whether a local campus cookie file exists',schema({})),
+  tool('campus_semesters','List current and available undergraduate semesters',schema({})),
+  tool('campus_timetable','Read own undergraduate timetable; omit semester_id for default',schema({'semester_id':str})),
+  tool('campus_exams','Read own upcoming undergraduate exams',schema({})),
+  tool('campus_grades','Read own grades for a semester',schema({'semester_id':str})),
+  tool('campus_gpa','Read own GPA and rank only',schema({})),
+  tool('campus_card_balance','Read own campus card balance',schema({})),
+  tool('campus_dorm_electricity','Read own dorm electricity balance',schema({})),
+  tool('campus_notices','Read undergraduate academic notices',schema({'page':size})),
   tool('forum_auth_status','Check whether a local forum session exists',schema({})),
   tool('forum_divisions','List forum divisions',schema({})),
   tool('forum_tags','List available tags',schema({})),
@@ -196,7 +206,7 @@ void validate(Json args, Json input) {
     }
   }
 }
-Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable) async {
+Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable, {CampusClient? campus}) async {
   final t = tools.where((t)=>t['name']==name).firstOrNull;
   if (t == null) throw ServiceError('Unknown tool');
   final write = t['annotations']['readOnlyHint'] == false;
@@ -205,6 +215,20 @@ Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable) async {
   final n = a['size'] ?? 20;
   final o = a['offset'] ?? 0;
   final now = DateTime.now().toUtc().toIso8601String();
+  if (name.startsWith('campus_')) {
+    if (campus == null) throw ServiceError('Campus service unavailable');
+    switch (name) {
+      case 'campus_auth_status': return {'session_file_present':campus.hasSession};
+      case 'campus_semesters': return campus.semesters();
+      case 'campus_timetable': return campus.timetable(a['semester_id']);
+      case 'campus_exams': return campus.exams();
+      case 'campus_grades': return campus.grades(a['semester_id']);
+      case 'campus_gpa': return campus.gpa();
+      case 'campus_card_balance': return campus.cardBalance();
+      case 'campus_dorm_electricity': return campus.dorm();
+      case 'campus_notices': return campus.notices(a['page']??1);
+    }
+  }
   switch(name) {
     case 'forum_auth_status': return {'session_present':f.session!=null};
     case 'forum_divisions': return f.get('/divisions');
@@ -227,7 +251,7 @@ Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable) async {
   }
 }
 const versions = ['2025-11-25','2025-06-18','2025-03-26'];
-Future<Json?> rpc(ForumClient f, Json msg, bool writable) async {
+Future<Json?> rpc(ForumClient f, Json msg, bool writable, {CampusClient? campus}) async {
   final method = msg['method'];
   final p = (msg['params'] ?? <String,dynamic>{}) as Json;
   if (msg['jsonrpc'] != '2.0' || method is! String) return {'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32600,'message':'Invalid request'}};
@@ -240,10 +264,10 @@ Future<Json?> rpc(ForumClient f, Json msg, bool writable) async {
     case 'tools/list': return result({'tools':tools.where((t)=>writable||t['annotations']['readOnlyHint']==true).toList()});
     case 'tools/call':
       try {
-        final data = await callTool(f,p['name'] as String,(p['arguments']??<String,dynamic>{}) as Json,writable);
+        final data = await callTool(f,p['name'] as String,(p['arguments']??<String,dynamic>{}) as Json,writable,campus:campus);
         return result({'content':[{'type':'text','text':jsonEncode(data)}]});
       } catch(e) {
-        return result({'isError':true,'content':[{'type':'text','text':e is ServiceError?e.message:'Request failed; check arguments or upstream connectivity'}]});
+        return result({'isError':true,'content':[{'type':'text','text':e is ServiceError?e.message:e is CampusError?e.message:'Request failed; check arguments or upstream connectivity'}]});
       }
     default: return error(-32601,'Method not found');
   }
@@ -257,6 +281,28 @@ bool equalSecret(String a,String b) {
 Future<void> main(List<String> args) async {
   final env=Platform.environment;
   final f=ForumClient(Directory(env['DANXI_DATA_DIR']??'/data'), socksProxy:env['DANXI_SOCKS_PROXY']);
+  final campus=CampusClient(CampusTransport(Directory(f.data.path+'/campus'),socksProxy:env['DANXI_CAMPUS_SOCKS_PROXY']??env['DANXI_SOCKS_PROXY']));
+  if(args.isNotEmpty && args.first=='import-campus') {
+    if(args.length!=2) throw CampusError('Usage: import-campus STUDENT_NUMBER < cookies.txt');
+    campus.transport.importCookies(await utf8.decoder.bind(stdin).join());
+    campus.saveIdentity(args[1]);
+    await campus.semesters();
+    stdout.writeln('Campus session verified and saved.');
+    f.http.close(force:true);
+    return;
+  }
+  if(args.isNotEmpty && args.first=='login-campus') {
+    if(!stdin.hasTerminal) throw ServiceError('Interactive terminal required');
+    stdout.write('Campus student number: '); final username=stdin.readLineSync();
+    stdout.write('Campus password: '); stdin.echoMode=false;
+    String? password;
+    try {password=stdin.readLineSync();} finally {stdin.echoMode=true;stdout.writeln();}
+    if(username==null||password==null) throw ServiceError('Missing credentials');
+    await campus.login(username,password);
+    stdout.writeln('Campus session verified and saved.');
+    f.http.close(force:true);
+    return;
+  }
   if(args.isNotEmpty && args.first=='login-forum') {
     if(!stdin.hasTerminal) throw ServiceError('Interactive terminal required');
     stdout.write('Forum email: '); final email=stdin.readLineSync();
@@ -286,7 +332,7 @@ Future<void> main(List<String> args) async {
       if(req.headers.contentType?.mimeType!='application/json') {res.statusCode=415;continue;}
       final message=jsonDecode(await boundedBody(req,max:65536));
       if(message is! Json) {res.statusCode=400;continue;}
-      final response=await rpc(f,message,writable);
+      final response=await rpc(f,message,writable,campus:campus);
       if(response==null) {res.statusCode=202;continue;}
       res.headers.contentType=ContentType.json;
       res.write(jsonEncode(response));
