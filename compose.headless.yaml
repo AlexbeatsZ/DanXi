@@ -1,0 +1,26 @@
+services:
+  danxi:
+    build:
+      context: .
+      dockerfile: Dockerfile.headless
+    image: danxi-headless:local
+    restart: unless-stopped
+    init: true
+    environment:
+      DANXI_READ_TOKEN: ${DANXI_READ_TOKEN:?set read token}
+      DANXI_WRITE_TOKEN: ${DANXI_WRITE_TOKEN:-}
+      DANXI_SOCKS_PROXY: ${DANXI_SOCKS_PROXY:-}
+    ports:
+      - "127.0.0.1:${DANXI_PORT:-8765}:8765"
+    volumes:
+      - danxi-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  danxi-data:

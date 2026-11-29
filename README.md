@@ -3,6 +3,8 @@
 
 # 旦挞
 
+本 Fork 的 headless 分支新增 Docker/MCP 服务端：[开发与部署说明](server/README.md)。原版客户端继续保留。
+
 [![Deploy to GitHub Pages](https://github.com/DanXi-Dev/DanXi/actions/workflows/deploy_to_gh-pages.yml/badge.svg)](https://github.com/DanXi-Dev/DanXi/actions/workflows/deploy_to_gh-pages.yml)
 
 （原名旦夕、旦兮）

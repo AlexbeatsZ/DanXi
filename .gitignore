@@ -72,3 +72,7 @@ android/app/.cxx
 # Claude Code
 /CLAUDE.md
 /.claude/*.local.*
+
+# Headless local secrets
+/.env
+/server/.env

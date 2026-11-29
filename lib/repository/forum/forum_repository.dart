@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dan_xi/common/constant.dart';
+import 'package:dan_xi/core/forum_protocol.dart';
 import 'package:dan_xi/model/forum/ai_summary.dart';
 import 'package:dan_xi/model/forum/audit.dart';
 import 'package:dan_xi/model/forum/division.dart';
@@ -490,18 +491,11 @@ class ForumRepository extends BaseRepositoryWithDio {
       int length = Constant.POST_COUNT_PER_PAGE,
       (DateTime? start, DateTime? end) dateRange = (null, null)}) async {
     final options = RequestOptions(
-        path: "$_BASE_URL/floors/search",
+        path: "$_BASE_URL${ForumProtocol.searchPath}",
         method: "GET",
-        queryParameters: {
-          "offset": startFloor,
-          "search": searchString,
-          "size": length,
-          "accurate": accurate,
-          if (dateRange.$1 != null)
-            "start_time": (dateRange.$1!.millisecondsSinceEpoch / 1000).toInt(),
-          if (dateRange.$2 != null)
-            "end_time": (dateRange.$2!.millisecondsSinceEpoch / 1000).toInt(),
-        },
+        queryParameters: ForumProtocol.searchQuery(searchString,
+            offset: startFloor, size: length, accurate: accurate,
+            start: dateRange.$1, end: dateRange.$2),
         headers: _tokenHeader);
     final Response<List<dynamic>> response =
         await WebvpnProxy.requestWithProxy(dio, options);
@@ -561,12 +555,9 @@ class ForumRepository extends BaseRepositoryWithDio {
     if (tags == null || tags.isEmpty) tags = [const OTTag(0, 0, KEY_NO_TAG)];
     // Suppose user is logged in. He should be.
     final options = RequestOptions(
-        path: "$_BASE_URL/divisions/$divisionId/holes",
+        path: "$_BASE_URL${ForumProtocol.createHolePath(divisionId)}",
         method: "POST",
-        data: {
-          "content": content,
-          "tags": tags,
-        },
+        data: ForumProtocol.createHoleBody(content, tags: tags),
         headers: _tokenHeader);
     final Response<dynamic> response =
         await WebvpnProxy.requestWithProxy(dio, options);
@@ -595,13 +586,11 @@ class ForumRepository extends BaseRepositoryWithDio {
   }
 
   Future<int?> newFloor(int? discussionId, String content) async {
+    if (discussionId == null) return -1;
     final options = RequestOptions(
-        path: "$_BASE_URL/holes/$discussionId/floors",
+        path: "$_BASE_URL${ForumProtocol.createFloorPath(discussionId)}",
         method: "POST",
-        data: {
-          "content": content,
-          //"mention": findMention(content)
-        },
+        data: ForumProtocol.createFloorBody(content),
         headers: _tokenHeader);
     final Response<dynamic> response =
         await WebvpnProxy.requestWithProxy(dio, options);

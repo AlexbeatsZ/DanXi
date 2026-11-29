@@ -1,0 +1,8 @@
+**
+!Dockerfile.headless
+!lib/
+!lib/core/
+!lib/core/forum_protocol.dart
+!server/
+!server/bin/
+!server/bin/server.dart
