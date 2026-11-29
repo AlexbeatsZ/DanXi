@@ -1,0 +1,30 @@
+name: Headless CI
+on:
+  push:
+    branches: [headless]
+    paths: ['server/**', 'lib/core/**', 'Dockerfile.headless*', 'compose.headless.yaml', '.github/workflows/ci_headless.yml']
+  pull_request:
+    paths: ['server/**', 'lib/core/**', 'Dockerfile.headless*', 'compose.headless.yaml', '.github/workflows/ci_headless.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.1
+      - run: dart pub get
+        working-directory: server
+      - run: dart analyze
+        working-directory: server
+      - run: dart run test/forum_test.dart
+        working-directory: server
+      - run: docker build -f Dockerfile.headless -t danxi-headless:ci .
+      - run: |
+          docker run -d --name danxi-ci -e DANXI_READ_TOKEN=ci-token-not-a-secret-1234567890 -p 127.0.0.1:8765:8765 danxi-headless:ci
+          for n in $(seq 1 20); do curl -fsS http://127.0.0.1:8765/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS -H 'Authorization: Bearer ci-token-not-a-secret-1234567890' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:8765/mcp | jq -e '.result.tools | length > 0'
+          docker rm -f danxi-ci
