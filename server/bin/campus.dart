@@ -275,7 +275,7 @@ class CampusClient {
     final passwordField=doc.querySelector('input[name="password"]');
     final userField=doc.querySelector('input[name="username"]');
     if(passwordField==null||userField==null) throw CampusAuthRequired();
-    final form=passwordField.closest('form');
+    final form=doc.querySelectorAll('form').where((f)=>f.querySelector('input[name="password"]')!=null && f.querySelector('input[name="username"]')!=null).firstOrNull;
     if(form==null) throw CampusAuthRequired();
     if(form.querySelector('input[name="captcha"],input[name="verifyCode"],input[name="captchaCode"]')!=null ||
         page.text.contains('请输入验证码')) throw CampusError('UIS CAPTCHA requires manual authentication');
