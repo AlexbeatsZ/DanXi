@@ -72,3 +72,17 @@ campus_rooms (fixed internal HTTP classroom endpoint through campus SOCKS, witho
 sending credentials or cookies), course_search, course_group, course_reviews
 (uses separate forum JWT). Forum credentials are not assumed to equal campus
 credentials.
+
+## Extended campus tools
+
+The undergraduate read-only migration also includes shuttle schedules, dining occupancy,
+historical grades (up to 100), card status (without card number), electricity history,
+exercise counts and fitness results, student profile, and teaching building codes.
+Graduate grades and notices are available for eligible accounts; graduate timetable
+is not enabled because upstream uses plaintext HTTP service URLs.
+Legacy UIS login posts the normal form only to HTTPS UIS, and does not bypass
+CAPTCHA, 2FA, or insecure redirects. Per-service authentication is attempted only
+after an authentication error. The exercise service may still redirect to an
+HTTP-only legacy endpoint, which is intentionally rejected.
+Payment QR code, inactive upstream stadium reservation, and administrative forum
+operations are not exposed to MCP.

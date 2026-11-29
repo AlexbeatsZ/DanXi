@@ -15,6 +15,7 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'package:dan_xi/repository/base_repository.dart';
 import 'package:dan_xi/repository/fdu/edu_service_repository.dart';
 import 'package:dio/dio.dart';
@@ -58,10 +59,10 @@ class GraduateExamRepository extends BaseRepositoryWithDio {
       'https://zlapp.fudan.edu.cn/fudanyjskb/wap/default/get-index';
 
   static const String _SCORE_URL =
-      'https://yzsfwapp.fudan.edu.cn/gsapp/sys/wdcjapp/modules/xscjcx/jdjscjcx.do';
+      CampusProtocol.graduateGrades;
 
   static const String _SCORE_LOGIN_URL =
-      'https://yzsfwapp.fudan.edu.cn/gsapp/sys/wdcjapp/*default/index.do';
+      CampusProtocol.graduateLogin;
 
   @override
   String get linkHost => "fudan.edu.cn";

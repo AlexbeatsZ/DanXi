@@ -15,6 +15,7 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'dart:convert';
 
 import 'package:dan_xi/repository/base_repository.dart';
@@ -28,13 +29,13 @@ class DataCenterRepository extends BaseRepositoryWithDio {
   static const String LOGIN_URL =
       "https://uis.fudan.edu.cn/authserver/login?service=https%3A%2F%2Fmy.fudan.edu.cn%2Fsimple_list%2Fstqk";
   static const String DINING_DETAIL_URL =
-      "https://my.fudan.edu.cn/simple_list/stqk";
+      CampusProtocol.dining;
   static const String SCORE_DETAIL_URL =
-      "https://my.fudan.edu.cn/data_tables/bks_xx_cj.json";
+      CampusProtocol.allGrades;
   static const String CARD_DETAIL_URL =
-      "https://my.fudan.edu.cn/data_tables/ykt_xx.json";
+      CampusProtocol.cardInfo;
   static const String ELECTRICITY_HISTORY_URL =
-      "https://my.fudan.edu.cn/data_tables/ykt_xszsqyydqk.json";
+      CampusProtocol.electricityHistory;
 
   DataCenterRepository._();
 

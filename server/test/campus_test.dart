@@ -10,7 +10,7 @@ void check(bool condition, String message) {
 class MockCampus extends CampusTransport {
   MockCampus(super.directory);
   @override
-  Future<CampusResponse> request(String url,{String method='GET',CampusJson? body,bool form=false,Map<String,String>? headers,bool anonymousRoom=false}) async {
+  Future<CampusResponse> request(String url,{String method='GET',CampusJson? body,bool form=false,bool multipart=false,Map<String,String>? headers,bool anonymousRoom=false}) async {
     final uri=Uri.parse(url);
     String result;
     if(url==CampusProtocol.timetable) {
@@ -36,6 +36,26 @@ class MockCampus extends CampusTransport {
       result='<![CDATA[<table><tbody><tr><td><span>2026.11.29</span><span>12:00</span></td><td><span>消费</span></td><td>食堂</td><td>-12.00</td></tr></tbody></table>]]></b>/1页';
     } else if(url=='https://mlibrary.fudan.edu.cn/api/common/h5/getspaceseat') {
       result='{"data":[{"campusName":"邯郸","inNum":"100"}]}';
+    } else if(url==CampusProtocol.bus) {
+      check(multipart&&body?['holiday']=='1','bus multipart');
+      result='{"d":{"data":[{"lists":[{"start":"邯郸","end":"江湾","stime":"8.00","etime":"","arrow":"3","holiday":"1"}]}]}}';
+    } else if(url==CampusProtocol.dining) {
+      result="<script>var a=['食堂'];var b=['12'];var c=['100'];</script>";
+    } else if(url==CampusProtocol.allGrades) {
+      result='{"data":[["CHEM1","2025","2025-2026学年2学期","量子化学",3,"A",4]]}';
+    } else if(url==CampusProtocol.cardInfo) {
+      result='{"data":[["private-card","private-name","正常","有效","2027-06-01","25"]]}';
+    } else if(url==CampusProtocol.electricityHistory) {
+      check(multipart&&body?['start']==0,'electricity multipart');
+      result='{"recordsTotal":1,"data":[["private-id","邯郸","楼","室","2026-11-28","1.5"]]}';
+    } else if(url==CampusProtocol.ehall) {
+      result='<script>window.userInfoDSL = {"name":"mock","identity":"本科生","depart":"化学系"}\n</script>';
+    } else if(url==CampusProtocol.exercise) {
+      result='<div id="pAll"><table><tbody>'+List.filled(5,'<tr><td></td></tr>').join()+'<tr><td><table><tbody><tr><td>刷锻：</td><td>12</td></tr></tbody></table></td></tr></tbody></table></div>';
+    } else if(url==CampusProtocol.graduateGrades) {
+      result='{"code":"0","datas":{"jdjscjcx":{"rows":[{"KCMC":"mock","KCDM":"1","XF":2,"CJ":"A","JDZ":4}]}}}';
+    } else if(url=='https://gs.fudan.edu.cn/tzgg/list.htm') {
+      result='<ul class="wp_article_list"><li><a href="/notice.htm">mock notice</a><span class="Article_PublishDate">2026-11-28</span></li></ul>';
     } else if(url==CampusProtocol.dorm) {
       result='{"d":{"fj_surplus":12.5,"fj_used":40,"fj_update_time":"2026-11-29"}}';
     } else {
@@ -65,6 +85,15 @@ Future<void> main() async {
     check((await c.libraryOccupancy())[0]['in_number']=='100','library occupancy');
     final rooms=CampusClient.parseRooms('{"status":[{"id":"1","room":"H101"}]}','"c1"><td>50</td><td style="background-color:red">上课</td><td style="background-color:green"></td><td style="background-color:green"></td>innerHTML');
     check(rooms.length==1&&rooms[0]['busy_by_slot'].join(',')=='true,false','classroom parsing');
+    check((await c.bus(true))[0]['start_time']=='8:00','bus');
+    check((await c.dining(0))[0]['current']==12,'dining');
+    check((await c.allGrades())[0]['credits']==3,'history grades');
+    check(!(await c.cardInfo())[0].containsKey('id'),'card privacy');
+    check((await c.electricityHistory(0,20))['records'][0]['amount_kwh']=='1.5','history electricity');
+    check((await c.studentInfo())['department']=='化学系','student info');
+    check((await c.exercise())['counts'][0]['times']==12,'exercise');
+    check((await c.graduateGrades())[0]['grade']=='A','graduate grades');
+    check((await c.graduateNotices(1))[0]['title']=='mock notice','graduate notices');
     check((await c.dorm())['available']==12.5,'electricity');
     check(CampusTransport.allowed(Uri.parse('https://id.fudan.edu.cn/auth')),'allowed host');
     check(!CampusTransport.allowed(Uri.parse('https://fudan.edu.cn.evil.example/')),'external host denied');

@@ -64,7 +64,7 @@ class CampusTransport {
   }
 
   Future<CampusResponse> request(String url, {String method = 'GET',
-      CampusJson? body, bool form = false, Map<String,String>? headers, bool anonymousRoom = false}) async {
+      CampusJson? body, bool form = false, bool multipart = false, Map<String,String>? headers, bool anonymousRoom = false}) async {
     var uri = Uri.parse(url);
     for (var hop = 0; hop < 12; hop++) {
       final publicRoom = anonymousRoom && uri.scheme=='http' && uri.host=='10.64.130.6' && uri.port==80 && uri.userInfo.isEmpty;
@@ -79,7 +79,7 @@ class CampusTransport {
           throw CampusError('Invalid campus SOCKS proxy');
         }
       }
-      final payload = body == null ? null : form
+      final payload = body == null || multipart ? null : form
           ? Uri(queryParameters: body.map((k,v)=>MapEntry(k,v.toString()))).query
           : jsonEncode(body);
       final config = [
@@ -92,6 +92,7 @@ class CampusTransport {
         if (!anonymousRoom) 'cookie-jar = ${jsonEncode(next.path)}',
         if (headers != null) for (final entry in headers.entries) 'header = '+jsonEncode(entry.key+': '+entry.value),
         if (payload != null) 'header = "Content-Type: ${form ? 'application/x-www-form-urlencoded' : 'application/json'}"',
+        if (multipart && body != null) for (final entry in body.entries) 'form-string = '+jsonEncode(entry.key+'='+entry.value.toString()),
         if (payload != null) 'data-binary = ${jsonEncode(payload)}',
       ].join('\n');
       final process = await Process.start('curl', [
@@ -127,6 +128,8 @@ class CampusTransport {
         if (status == 303 || ((status == 301 || status == 302) && method == 'POST')) {
           method = 'GET';
           body = null;
+          multipart = false;
+          headers = null;
         } else if (body != null && target.host != uri.host) {
           throw CampusError('Rejected cross-host credential redirect');
         }
@@ -164,14 +167,15 @@ class CampusClient {
   bool get _inCooldown => _lastLoginAttempt != null &&
       DateTime.now().difference(_lastLoginAttempt!) < const Duration(minutes: 15);
 
-  Future<T> withAuth<T>(Future<T> Function() action) async {
+  Future<T> withAuth<T>(Future<T> Function() action, {String? service}) async {
     try { return await action(); }
     on CampusAuthRequired {
       if (!autoLoginConfigured) rethrow;
       if (_inCooldown) throw CampusError(_lastLoginError ?? 'Campus login cooldown active');
       _recordAttempt();
       try {
-        await login(username!, password!);
+        if(service == null) { await login(username!, password!); }
+        else { await authenticateService(service,username!,password!); }
         _lastLoginError = null;
 
       } on CampusError catch(e) {
@@ -201,8 +205,8 @@ class CampusClient {
     return uri.replace(queryParameters:{...uri.queryParameters,'ticket':value});
   }
 
-  Future<CampusResponse> get(String url, {String method = 'GET', CampusJson? body, bool form = false, Map<String,String>? headers}) async {
-    var response = await transport.request(url, method:method, body:body, form:form, headers:headers);
+  Future<CampusResponse> get(String url, {String method = 'GET', CampusJson? body, bool form = false, bool multipart = false, Map<String,String>? headers}) async {
+    var response = await transport.request(url, method:method, body:body, form:form, multipart:multipart, headers:headers);
     if (response.uri.host == idHost) {
       final target = ticket(response.text, response.uri);
       if (target != null) response = await transport.request(target.toString());
@@ -216,9 +220,22 @@ class CampusClient {
   /// An actual CAPTCHA/2FA challenge is not bypassed: report auth required.
   Future<void> login(String username, String password) async {
     if (!RegExp(r'^\d{5,20}$').hasMatch(username)) throw CampusError('Expected a campus student number');
-    final first = await transport.request(CampusProtocol.timetable);
-    if (first.uri.host != Uri.parse(CampusProtocol.timetable).host) {
-      if (first.uri.host != idHost) throw CampusAuthRequired();
+    await authenticateService(CampusProtocol.timetable,username,password);
+    await semesters();
+    saveIdentity(username);
+  }
+  Future<void> authenticateService(String service,String username,String password) async {
+    if(!RegExp(r'^\d{5,20}$').hasMatch(username)) throw CampusError('Expected a campus student number');
+    var first=await transport.request(service);
+    if(first.uri.host==uisHost) {
+      first=await legacyLogin(first,username,password);
+    }
+    if (first.uri.host != Uri.parse(service).host || first.uri.host==uisHost) {
+      if (first.uri.host != idHost) {
+        if(first.uri.host==uisHost) throw CampusAuthRequired();
+        if(!CampusTransport.allowed(first.uri)) throw CampusAuthRequired();
+        return;
+      }
       var target = ticket(first.text,first.uri);
       if (target == null) {
         final params = Uri.parse('https://$idHost/${first.uri.fragment}').queryParameters;
@@ -251,9 +268,36 @@ class CampusClient {
       }
       await transport.request(target.toString());
     }
-    // Validate the actual service data, not merely a successful HTTP status.
-    await semesters();
-    saveIdentity(username);
+  }
+  Future<CampusResponse> legacyLogin(CampusResponse page,String username,String password) async {
+    if(page.uri.host!=uisHost || page.uri.scheme!='https') throw CampusAuthRequired();
+    final doc=html.parse(page.text);
+    final passwordField=doc.querySelector('input[name="password"]');
+    final userField=doc.querySelector('input[name="username"]');
+    if(passwordField==null||userField==null) throw CampusAuthRequired();
+    final form=passwordField.closest('form');
+    if(form==null) throw CampusAuthRequired();
+    if(form.querySelector('input[name="captcha"],input[name="verifyCode"],input[name="captchaCode"]')!=null ||
+        page.text.contains('请输入验证码')) throw CampusError('UIS CAPTCHA requires manual authentication');
+    final action=page.uri.resolve(form.attributes['action']??page.uri.toString());
+    if(action.host!=uisHost||!CampusTransport.allowed(action)) throw CampusError('Rejected UIS credential target');
+    final body=<String,dynamic>{};
+    for(final input in form.querySelectorAll('input')) {
+      final name=input.attributes['name'];
+      final type=input.attributes['type']??'text';
+      if(name!=null && type!='button' && type!='submit' && type!='checkbox') {
+        body[name]=input.attributes['value']??'';
+      }
+    }
+    body['username']=username;
+    body['password']=password;
+    final result=await transport.request(action.toString(),method:'POST',body:body,form:true);
+    if(result.uri.host==uisHost) {
+      if(result.text.contains('密码有误')) throw CampusError('UIS credentials invalid; no automatic retries');
+      if(result.text.contains('弱密码提示')) throw CampusError('UIS password policy requires manual action');
+      throw CampusAuthRequired();
+    }
+    return result;
   }
 
   void saveIdentity(String username) {
@@ -433,6 +477,104 @@ class CampusClient {
     }
     if(list.isNotEmpty&&result.isEmpty) throw CampusError('Room timetable format changed');
     return result;
+  }
+  Future<List<dynamic>> bus(bool holiday) async {
+    final data=(await get(CampusProtocol.bus,method:'POST',body:{'holiday':holiday?'1':'0'},multipart:true)).json;
+    final rows=data['d']?['data'];
+    if(rows is! List) throw CampusError('Bus timetable data missing');
+    return [for(final route in rows) if(route['lists'] is List)
+      for(final row in route['lists']) if((row['stime']??'').toString().isNotEmpty||(row['etime']??'').toString().isNotEmpty)
+        {'from':row['start'],'to':row['end'],'start_time':row['stime']?.toString().replaceAll('.',':'),
+          'end_time':row['etime']?.toString().replaceAll('.',':'),'direction':switch(row['arrow']?.toString()) {'1'=>'both','2'=>'reverse','3'=>'forward',_=>'unspecified'},
+          'holiday_run':row['holiday']?.toString()=='1'}];
+  }
+  Future<List<dynamic>> dining(int campus) async {
+    if(campus<0||campus>=CampusProtocol.campuses.length) throw CampusError('Invalid campus index');
+    return parseDining((await get(CampusProtocol.dining)).text,campus);
+  }
+  static List<dynamic> parseDining(String text,int campus) {
+    if(text.contains('仅')) throw CampusError('Dining occupancy unavailable outside published meal periods');
+    final doc=html.parse(text);
+    for(final script in doc.querySelectorAll('script')) {
+      final arrays=RegExp(r'\[[^\[\]]*\]').allMatches(script.text.replaceAll(r'\n','-')).toList();
+      final i=campus*3;
+      if(arrays.length<i+3) continue;
+      try {
+        final names=jsonDecode(arrays[i].group(0)!.replaceAll("'",'"')) as List;
+        final counts=jsonDecode(arrays[i+1].group(0)!.replaceAll("'",'"')) as List;
+        final caps=jsonDecode(arrays[i+2].group(0)!.replaceAll("'",'"')) as List;
+        if(names.isEmpty||names.length!=counts.length||names.length!=caps.length) continue;
+        return [for(var j=0;j<names.length;j++) {'name':names[j].toString(),'current':int.parse(counts[j].toString()),'capacity':int.parse(caps[j].toString())}];
+      } catch (_) {continue;}
+    }
+    throw CampusError('Dining occupancy response format changed');
+  }
+  Future<List<dynamic>> allGrades() async {
+    final data=(await get(CampusProtocol.allGrades,method:'POST',body:{'start':0,'length':100})).json;
+    final rows=data['data'];
+    if(rows is! List) throw CampusError('Historical grades data missing');
+    return [for(final row in rows) if(row is List&&row.length>=7) {
+      'course_code':row[0],'year':row[1],'semester':row[2],'course_name':row[3],
+      'credits':row[4],'grade':row[5],'grade_point':row[6]}];
+  }
+  Future<List<dynamic>> cardInfo() async {
+    final rows=(await get(CampusProtocol.cardInfo,method:'POST')).json['data'];
+    if(rows is! List) throw CampusError('Card details missing');
+    // Do not expose card identifier or payment credential to the model.
+    return [for(final row in rows) if(row is List&&row.length>=6)
+      {'status':row[2],'permission':row[3],'expiry':row[4],'balance':row[5]}];
+  }
+  Future<CampusJson> electricityHistory(int offset,int size) async {
+    final data=(await get(CampusProtocol.electricityHistory,method:'POST',multipart:true,body:{'draw':2,'start':offset,'length':size})).json;
+    final rows=data['data'];
+    if(rows is! List) throw CampusError('Electricity history missing');
+    return {'offset':offset,'total':data['recordsTotal'],'records':[for(final row in rows)
+      if(row is List&&row.length>=6) {'date':row[4],'amount_kwh':row[5]}]};
+  }
+  Future<CampusJson> exercise() async {
+    final doc=html.parse((await get(CampusProtocol.exercise)).text);
+    final rows=doc.querySelectorAll('#pAll > table > tbody > tr:nth-child(6) > td > table > tbody > tr');
+    if(rows.isEmpty) throw CampusAuthRequired();
+    final counts=<CampusJson>[];
+    for(final row in rows) {
+      final cells=row.querySelectorAll('td');
+      for(var i=0;i+1<cells.length;i+=2) {
+        counts.add({'title':cells[i].text.trim().replaceFirst('：',''),'times':int.tryParse(cells[i+1].text.trim())});
+      }
+    }
+    final scores=doc.querySelectorAll('#pAll > table > tbody > tr:nth-child(26) > td > table > tbody > tr > td');
+    final records=<CampusJson>[];
+    for(var i=0;i+5<scores.length;i+=6) {
+      records.add({'title':scores[i+1].text.trim(),'result':scores[i+2].text.trim(),'single_score':scores[i+3].text.trim(),'comment':scores[i+4].text.trim()});
+    }
+    return {'counts':counts,'fitness_records':records};
+  }
+  Future<CampusJson> studentInfo() async {
+    final text=(await get(CampusProtocol.ehall)).text;
+    final raw=RegExp(r'window\.userInfoDSL\s*=\s*({[\s\S]*?})(?=\s*\n|$)',dotAll:true).firstMatch(text)?.group(1);
+    if(raw==null) throw CampusAuthRequired();
+    final user=jsonDecode(raw);
+    if(user is! Map||user.isEmpty) throw CampusAuthRequired();
+    return {'name':user['name'],'identity':user['identity'],'department':user['depart']};
+  }
+  Future<List<dynamic>> graduateGrades() async {
+    final data=(await get(CampusProtocol.graduateGrades)).json;
+    if(data['code']?.toString()!='0') throw CampusError('Graduate grade service rejected request');
+    final rows=data['datas']?['jdjscjcx']?['rows'];
+    if(rows is! List) throw CampusError('Graduate grades missing');
+    return [for(final row in rows) {'course_name':row['KCMC'],'course_code':row['KCDM'],
+      'credits':row['XF'],'course_type':row['KCLBMC'],'grade':row['CJ'],'grade_point':row['JDZ']}];
+  }
+  Future<List<dynamic>> graduateNotices(int page) async {
+    if(page<1||page>50) throw CampusError('Invalid notice page');
+    const base='https://gs.fudan.edu.cn';
+    final doc=html.parse((await get('$base/tzgg/list'+(page==1?'':page.toString())+'.htm')).text);
+    final rows=doc.querySelectorAll('.wp_article_list > li');
+    if(rows.isEmpty&&doc.querySelector('.wp_article_list')==null) throw CampusError('Graduate notice list missing');
+    return [for(final row in rows) if(row.querySelector('a')!=null) {
+      'title':row.querySelector('a')!.text.trim(),
+      'url':Uri.parse(base).resolve(row.querySelector('a')!.attributes['href']??'').toString(),
+      'date':row.querySelector('.Article_PublishDate')?.text.trim()}];
   }
   Future<CampusJson> dorm() async {
     final data=(await get(CampusProtocol.dorm)).json['d'];

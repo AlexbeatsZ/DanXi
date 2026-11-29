@@ -15,6 +15,7 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'dart:convert';
 
 import 'package:dan_xi/common/constant.dart';
@@ -27,7 +28,7 @@ import 'package:intl/intl.dart';
 
 class FudanBusRepository extends BaseRepositoryWithDio {
   static const String _INFO_URL =
-      "https://zlapp.fudan.edu.cn/fudanbus/wap/default/lists";
+      CampusProtocol.bus;
 
   FudanBusRepository._();
 

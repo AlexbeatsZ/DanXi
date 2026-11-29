@@ -61,7 +61,7 @@ Future<void> main() async {
     check(writes==2,'post submitted');
     check(jsonDecode(submitted!)['tags'][0]['name']=='默认','default tag');
     final list=await rpc(f,{'jsonrpc':'2.0','id':1,'method':'tools/list'},false);
-    check((list!['result']['tools'] as List).length==26,'read-only tool list');
+    check((list!['result']['tools'] as List).length==36,'read-only tool list');
     print('PASS forum login, refresh, search, read-only scope, reply, post, restart idempotency, tools/list');
   } finally {
     f.http.close(force:true);

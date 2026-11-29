@@ -15,6 +15,7 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'dart:convert';
 
 import 'package:dan_xi/model/person.dart';
@@ -23,10 +24,10 @@ import 'package:dan_xi/repository/fdu/neo_login_tool.dart';
 import 'package:dio/dio.dart';
 
 class FudanEhallRepository extends BaseRepositoryWithDio {
-  static const String _INFO_URL = "https://ehall.fudan.edu.cn/";
+  static const String _INFO_URL = CampusProtocol.ehall;
 
   static final Uri _LOGIN_URL = Uri.parse(
-      "https://ehall.fudan.edu.cn/manage/common/login/index?redirect=https%3A%2F%2Fehall.fudan.edu.cn");
+      CampusProtocol.ehallLogin);
 
   static Future<void>? loginSession;
 

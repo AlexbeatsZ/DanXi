@@ -14,6 +14,7 @@
  *     You should have received a copy of the GNU General Public License
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import 'package:dan_xi/core/campus_protocol.dart';
 import 'package:beautiful_soup_dart/beautiful_soup.dart';
 import 'package:dan_xi/repository/base_repository.dart';
 import 'package:dan_xi/repository/fdu/neo_login_tool.dart';
@@ -22,8 +23,8 @@ import 'package:html/dom.dart' as dom;
 
 class FudanPERepository extends BaseRepositoryWithDio {
   static const String _INFO_URL =
-      "https://fdtyjw.fudan.edu.cn/sportScore/stScore.aspx";
-  static final Uri _LOGIN_URL = Uri.parse("https://uis.fudan.edu.cn/authserver/login?service=http%3A%2F%2Ftac.fudan.edu.cn%2Fthirds%2Ftjb.act%3Fredir%3DsportScore");
+      CampusProtocol.exercise;
+  static final Uri _LOGIN_URL = Uri.parse(CampusProtocol.exerciseLogin);
 
   FudanPERepository._();
 

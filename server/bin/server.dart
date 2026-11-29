@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../../lib/core/forum_protocol.dart';
 import 'campus.dart';
+import '../../lib/core/campus_protocol.dart';
 
 typedef Json = Map<String, dynamic>;
 class ServiceError implements Exception {
@@ -178,6 +179,16 @@ final tools = <Json>[
   tool('course_group','Get course group details',schema({'group_id':id},['group_id'])),
   tool('course_reviews','Get course reviews by course ID',schema({'course_id':str},['course_id'])),
   tool('campus_dorm_electricity','Read own dorm electricity balance',schema({})),
+  tool('campus_bus','Read shuttle schedules',schema({'holiday':flag})),
+  tool('campus_dining','Read dining hall occupancy; campus index 0 Handan, 1 Fenglin, 2 Jiangwan, 3 Zhangjiang',schema({'campus':{'type':'integer','minimum':0,'maximum':3}},['campus'])),
+  tool('campus_all_grades','Read up to 100 historical grades from data center',schema({})),
+  tool('campus_card_info','Read campus card status and balance without card identifier',schema({})),
+  tool('campus_electricity_history','Read dorm electricity history',schema({'offset':offset,'size':size})),
+  tool('campus_exercise','Read personal exercise counts and fitness records',schema({})),
+  tool('campus_student_info','Read own student profile',schema({})),
+  tool('campus_buildings','List known campus teaching building codes for campus_rooms',schema({})),
+  tool('campus_graduate_grades','Read own graduate grades when account is eligible',schema({})),
+  tool('campus_graduate_notices','Read graduate academic notices',schema({'page':size})),
   tool('campus_notices','Read undergraduate academic notices',schema({'page':size})),
   tool('forum_auth_status','Check whether a local forum session exists',schema({})),
   tool('forum_divisions','List forum divisions',schema({})),
@@ -231,11 +242,21 @@ Future<dynamic> callTool(ForumClient f,String name,Json a,bool writable, {Campus
       case 'campus_exams': return campus.withAuth(() => campus.exams());
       case 'campus_grades': return campus.withAuth(() => campus.grades(a['semester_id']));
       case 'campus_gpa': return campus.withAuth(() => campus.gpa());
-      case 'campus_card_balance': return campus.withAuth(() => campus.cardBalance());
-      case 'campus_dorm_electricity': return campus.withAuth(() => campus.dorm());
-      case 'campus_card_transactions': return campus.withAuth(() => campus.cardTransactions(a['days']??7,a['max_pages']??10));
+      case 'campus_card_balance': return campus.withAuth(() => campus.cardBalance(),service:CampusProtocol.cardLogin);
+      case 'campus_dorm_electricity': return campus.withAuth(() => campus.dorm(),service:CampusProtocol.dorm);
+      case 'campus_card_transactions': return campus.withAuth(() => campus.cardTransactions(a['days']??7,a['max_pages']??10),service:CampusProtocol.cardLogin);
       case 'campus_library_occupancy': return campus.libraryOccupancy();
       case 'campus_rooms': return campus.rooms(a['building'],a['date']);
+      case 'campus_bus': return campus.withAuth(() => campus.bus(a['holiday']??false),service:CampusProtocol.bus);
+      case 'campus_dining': return campus.withAuth(() => campus.dining(a['campus']),service:CampusProtocol.dining);
+      case 'campus_all_grades': return campus.withAuth(() => campus.allGrades(),service:CampusProtocol.dining);
+      case 'campus_card_info': return campus.withAuth(() => campus.cardInfo(),service:CampusProtocol.dining);
+      case 'campus_electricity_history': return campus.withAuth(() => campus.electricityHistory(o,n),service:CampusProtocol.dining);
+      case 'campus_exercise': return campus.withAuth(() => campus.exercise(),service:CampusProtocol.exerciseLogin);
+      case 'campus_student_info': return campus.withAuth(() => campus.studentInfo(),service:CampusProtocol.ehallLogin);
+      case 'campus_buildings': return CampusProtocol.buildings;
+      case 'campus_graduate_grades': return campus.withAuth(() => campus.graduateGrades(),service:CampusProtocol.graduateLogin);
+      case 'campus_graduate_notices': return campus.graduateNotices(a['page']??1);
       case 'campus_notices': return campus.withAuth(() => campus.notices(a['page']??1));
     }
   }
